@@ -84,11 +84,14 @@ export default function Home() {
 
   async function resolveMembership(userId:string) {
     if(!supabase)return;
-    const {data,error}=await supabase.from("members").select("id,group_id,display_name,role").eq("user_id",userId).limit(1).maybeSingle();
-    if(error){setNotice(error.message);return;}
-    if(!data){setNotice("This browser is not linked to a trip member. Enter the shared group code and select your name.");return;}
-    setGroupId(data.group_id);setMemberId(data.id);setMemberRole(data.role);
-    await loadGroup(data.group_id);
+    const {data:link,error:linkError}=await supabase.from("member_sessions").select("member_id,group_id").eq("user_id",userId).limit(1).maybeSingle();
+    if(linkError){setNotice(linkError.message);return;}
+    if(!link){setNotice("This browser is not linked to a trip member. Enter the shared group code and select your name.");return;}
+    const {data:member,error:memberError}=await supabase.from("members").select("id,group_id,display_name,role").eq("id",link.member_id).eq("group_id",link.group_id).maybeSingle();
+    if(memberError){setNotice(memberError.message);return;}
+    if(!member){setNotice("Your member access could not be found. Enter the shared group code and select your name again.");return;}
+    setGroupId(member.group_id);setMemberId(member.id);setMemberRole(member.role);
+    await loadGroup(member.group_id);
   }
 
   async function loadGroup(id:string) {
@@ -127,11 +130,10 @@ export default function Home() {
       const rosterResponse=await fetch("/api/group-access",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"roster",code:accessCode.trim()})});
       const rosterResult=await rosterResponse.json();
       if(!rosterResponse.ok) throw new Error(rosterResult.error||"Could not verify group access code.");
-      const available=(rosterResult.members||[]).filter((m:any)=>m.available);
-      setRoster(available);
-      if(!available.length) throw new Error("All member names are already linked. Ask the trip admin to reset access if this is your first login.");
-      setLoginMemberId((current)=>available.some((m:any)=>m.id===current)?current:available[0].id);
-      setAuthMessage("Code verified. Select your name, then continue.");
+      const allMembers=rosterResult.members||[];
+      setRoster(allMembers);
+      setLoginMemberId((current)=>allMembers.some((m:any)=>m.id===current)?current:(allMembers[0]?.id||""));
+      setAuthMessage("Code verified. All 14 members can sign in on multiple devices.");
     } catch(e:any) { setAuthMessage(e.message||"Could not verify access."); }
     setAuthBusy(false);
   }
@@ -199,7 +201,7 @@ export default function Home() {
     {!supabase&&<div className="warning-box">Supabase is not configured yet. Add your project URL and anon key to <code>.env.local</code>.</div>}
     <label className="form-label">Group access code<input value={accessCode} onChange={e=>{setAccessCode(e.target.value);setRoster([]);setLoginMemberId("");}} type="password" placeholder="Enter the shared trip code" autoComplete="current-password"/></label>
     <button className="primary full" disabled={authBusy||!supabase} onClick={signIn}><ShieldCheck size={16}/>{authBusy?"Checking…":"Verify group code"}</button>
-    {roster.length>0&&<><label className="form-label">Select your name<select value={loginMemberId} onChange={e=>setLoginMemberId(e.target.value)}>{roster.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label><button className="primary full" disabled={authBusy||!loginMemberId} onClick={joinAsMember}>{authBusy?"Joining…":"Enter trip workspace"}</button></>}
+    {roster.length>0&&<><label className="form-label">Select your name<select value={loginMemberId} onChange={e=>setLoginMemberId(e.target.value)}>{roster.map(m=><option key={m.id} value={m.id} disabled={!m.available}>{m.name}{m.available?"":" (already joined)"}</option>)}</select></label><button className="primary full" disabled={authBusy||!loginMemberId} onClick={joinAsMember}>{authBusy?"Joining…":"Enter trip workspace"}</button></>}
     {authMessage&&<p className="auth-message">{authMessage}</p>}
     <div className="auth-foot"><ShieldCheck size={14}/> One shared code · Choose your member name · Stay signed in on this browser</div>
   </div></main>;

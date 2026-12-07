@@ -35,9 +35,9 @@ export async function POST(request: NextRequest) {
 
     if (body.action === "roster") {
       const { data: members, error } = await admin
-        .from("members").select("id,display_name,user_id").eq("group_id", group.id).order("created_at");
+        .from("members").select("id,display_name").eq("group_id", group.id).order("created_at");
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-      return NextResponse.json({ members: (members || []).map((m) => ({ id: m.id, name: m.display_name, available: !m.user_id })) });
+      return NextResponse.json({ members: (members || []).map((m) => ({ id: m.id, name: m.display_name, available: true })) });
     }
 
     if (body.action === "claim") {
@@ -49,20 +49,22 @@ export async function POST(request: NextRequest) {
       const { data: authData, error: authError } = await admin.auth.getUser(accessToken);
       if (authError || !authData.user) return NextResponse.json({ error: "Your sign-in session is invalid. Please try again." }, { status: 401 });
 
-      const { data: claimed, error: claimError } = await admin
-        .from("members").update({ user_id: authData.user.id })
-        .eq("id", memberId).eq("group_id", group.id).is("user_id", null)
-        .select("id,group_id,display_name,role").maybeSingle();
-      if (claimError) return NextResponse.json({ error: claimError.message }, { status: 500 });
-      if (!claimed) {
-        const { data: existing } = await admin.from("members")
-          .select("id,group_id,display_name,role,user_id").eq("id", memberId).eq("group_id", group.id).maybeSingle();
-        if (existing?.user_id === authData.user.id) {
-          return NextResponse.json({ member: { id: existing.id, group_id: existing.group_id, display_name: existing.display_name, role: existing.role } });
-        }
-        return NextResponse.json({ error: "That name has already been linked to another browser. Ask the trip admin to reset the member access." }, { status: 409 });
-      }
-      return NextResponse.json({ member: claimed });
+      const { data: member, error: memberError } = await admin
+        .from("members").select("id,group_id,display_name,role")
+        .eq("id", memberId).eq("group_id", group.id).maybeSingle();
+      if (memberError) return NextResponse.json({ error: memberError.message }, { status: 500 });
+      if (!member) return NextResponse.json({ error: "That member does not belong to this trip." }, { status: 404 });
+
+      // Each browser/device has its own Supabase anonymous user. Multiple users may
+      // map to the same roster member, so member identity is no longer a one-time claim.
+      const { error: linkError } = await admin.from("member_sessions").upsert({
+        group_id: group.id,
+        member_id: member.id,
+        user_id: authData.user.id,
+      }, { onConflict: "group_id,user_id" });
+      if (linkError) return NextResponse.json({ error: linkError.message }, { status: 500 });
+
+      return NextResponse.json({ member });
     }
 
     return NextResponse.json({ error: "Unsupported request." }, { status: 400 });
