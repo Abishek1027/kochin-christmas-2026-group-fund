@@ -1,57 +1,55 @@
-# Kochin – Christmas 2026 🍻🍾
+# Trip Mate — Christmas 2026 – Kochi
 
-A mobile-first shared group trip fund application for 14 members, December 25–27, 2026. This is a common wallet and budget tracker, not an expense-splitting app.
+This is a **replacement-file patch**, not a full project archive. Copy the files into your existing Next.js project, preserving your current `.env.local` and all existing Supabase data.
 
-## Current implementation
-- Named trip header and 14-person roster.
-- Shared group access code checked by a server-side Next.js route.
-- Member selects their name once; Supabase anonymous authentication keeps the browser session signed in.
-- Server-side member-to-session binding; the service-role key is never sent to the browser.
-- Shared dashboard with collected, spent, available and unallocated figures.
-- Budget categories: Petrol, Stay, Alcohol, Food, Side dishes & snacks, Cigarettes, Tea stops, Contingency.
-- Expense and contribution recording.
-- Budget editing and flexible category-to-category reallocation.
-- Supabase Realtime subscriptions for transactions, categories and members.
-- Transaction attribution to authenticated user and timestamp.
+## Files to replace/add
 
-## Important status
-This is an implementation starter, **not a fully production-ready deployed service**. The shared-code flow requires the SQL migration, Supabase Anonymous Sign-Ins, and the two server-only environment variables below. Test with a second browser/device before sharing. The existing Invite control is not implemented for shared-code access and should not be used.
+- `app/page.tsx` — Trip Mate branding, Canoly Heritage map link, UPI contribution flow and admin review.
+- `app/layout.tsx` — browser title and metadata.
+- `app/api/group-access/route.ts` — shared-code, multi-device membership route.
+- `package.json` and `package-lock.json` — package name changed to `trip-mate` (dependencies unchanged).
+- `supabase/multi-device-access-migration.sql` — run only if the multi-device login migration has NOT already been applied.
+- `supabase/upi-contribution-migration.sql` — new additive UPI workflow migration; run once, after multi-device migration.
 
-## Local setup
-1. Install Node.js 18+.
-2. Run `npm install`.
-3. Copy `.env.example` to `.env.local`.
-4. Fill in your Supabase project URL and anon key, plus the server-only `SUPABASE_SERVICE_ROLE_KEY` and a long random `GROUP_ACCESS_CODE`.
-5. Run `npm run dev`; open http://localhost:3000.
+## Important database sequence
 
-Without Supabase config, the app shows a configuration notice rather than pretending to save shared transactions.
+1. Check whether `member_sessions` already exists in Supabase. If it does, the multi-device migration has likely already been applied; do **not** run it again unless you have confirmed it is safe and needed.
+2. If multi-device access is not yet installed, run `supabase/multi-device-access-migration.sql` once in Supabase SQL Editor.
+3. Run `supabase/upi-contribution-migration.sql` once.
 
-## Supabase setup
-1. Use the existing Supabase project and existing database. Do **not** rerun the bootstrap/seed block in `schema.sql` on a database that already contains your trip data.
-2. In Supabase SQL Editor, run `supabase/shared-code-migration.sql` once. It clears only `members.user_id` so each member can claim their roster row; it does not delete transactions, categories, allocations, contributions, transfers or roles.
-3. Enable Authentication → Sign In / Providers → Anonymous Sign-Ins.
-4. Set `SUPABASE_SERVICE_ROLE_KEY` and `GROUP_ACCESS_CODE` in `.env.local` and in your deployment environment. Use a long random code (at least 20 characters).
-5. Restart the local server. Enter the shared code, select your name, and join. Each member name can be linked to one browser session at a time.
-6. Deploy on Vercel and add all four environment variables there. The service-role key and group code must remain server-side.
+Both migrations are additive. They do not drop or truncate existing members, contributions, expenses, categories, budget allocations, transfers or transaction history. Do not rerun the original `schema.sql` or any seed script.
 
-## Financial model
-- Total collected = sum of contribution transactions.
-- Total spent = sum of expense transactions.
-- Available wallet = contributions + refunds - expenses.
-- Category spent = sum of expenses in that category.
-- Category remaining = current allocation - category spent.
-- Unallocated = total collected - total category allocations.
-- Budget transfers only change category allocations and are recorded separately.
-- Expected/unpaid contributions are not counted as money available.
+## UPI workflow
 
-## Security and production checklist
-- Never expose the Supabase service-role key or shared group code in browser code.
-- The shared code is a bearer secret: anyone who has it can enter and can choose an unclaimed member name. It does not verify a person's real-world identity.
-- A member name is linked to one browser session. If that browser session is lost, the admin must reset that member row's `user_id` to `NULL` in Supabase before the member can claim it again.
-- Protect the group code from public posting and rotate it if it leaks.
-- Add database constraints/triggers to ensure category_id and member_id belong to the same group as the transaction.
-- Add immutable audit / correction workflows instead of silently editing or deleting financial transactions.
-- Restrict budget edits and transfers to admins if required; current UI exposes the budget tools to group members and the sample RLS policy permits group-member updates. Tighten this before production if only selected admins should change allocations.
-- Add admin-only group setup and category creation screens.
-- Test RLS using two normal accounts and one non-member account before sharing.
-- Configure backups and email delivery.
+- UPI ID: `abiabishek251-2@okicici`
+- A member opens their UPI app using the prefilled payment intent, completes the payment, then submits the UTR/reference in Trip Mate.
+- The submission remains **pending** and is not included in the collected total or available balance.
+- An admin checks the actual UPI/bank transaction and approves or rejects the submission.
+- Only approval creates a contribution transaction in the shared ledger. App redirects and screenshots are not automatic payment verification.
+- Existing recorded contributions remain untouched. Do not submit a second UPI entry for a contribution that is already in the ledger.
+
+## Hotel map
+
+The Overview links **Canoly Heritage** to the exact Google Maps short link supplied for the trip.
+
+## Environment variables
+
+Keep your existing `.env.local` unchanged. The app expects the existing Supabase URL and anon key in the browser, and `SUPABASE_SERVICE_ROLE_KEY` plus `GROUP_ACCESS_CODE` on the server for `/api/group-access`. Never expose the service-role key in a `NEXT_PUBLIC_` variable or commit `.env.local`.
+
+## Apply locally
+
+1. Back up the current project folder.
+2. Copy the replacement files into the matching paths above.
+3. Merge the `package.json` name change into your existing package file if you have made other dependency changes. Then run `npm install` to refresh the lockfile.
+4. Run `npm run dev` and test login, wallet totals, existing transactions, hotel map, UPI submission and admin review.
+5. Commit and push to the connected GitHub branch to trigger Vercel deployment.
+
+## Rename GitHub and Vercel project (optional external step)
+
+The app code cannot rename hosted resources by itself. To brand the repository and deployment URL too:
+
+- GitHub: repository **Settings → General → Repository name**, change it to `trip-mate` (if available). Then update the local remote URL if Git does not automatically keep working:
+  `git remote set-url origin https://github.com/Abishek1027/trip-mate.git`
+- Vercel: project **Settings → General → Project Name**, change it to `trip-mate` if available. Check the resulting deployment domain and update any bookmarks/integrations if it changes.
+
+Keep the existing Supabase project and environment variables. Do not create a new Supabase project for this branding update.

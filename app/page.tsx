@@ -15,7 +15,9 @@ const supabase: SupabaseClient | null = url && anon ? createClient(url, anon) : 
 type Category = { id: string; name: string; allocation: number; spent: number; icon: string };
 type Member = { id: string; name: string; contributed: number; role: string; email?: string };
 type Tx = { id: string; type: "contribution" | "expense" | "refund"; amount: number; category_id: string | null; member_id: string | null; description: string; created_at: string; recorded_by?: string };
-const tripName = "Kochin – Christmas 2026 🍻🍾";
+const tripName = "Christmas 2026 – Kochi";
+const upiId = "abiabishek251-2@okicici";
+const hotelMapUrl = "https://maps.app.goo.gl/87ktgqGqkYUNVYtW8";
 const tripDates = "25–27 December 2026";
 const initialNames = ["Kishor","Varun","Abishek","Bhai","Abilash","Deepak","Pradeep","Vicky","Godwin","Vijay","Ashwin","Yogesh","Sudharsan","Kishoth"];
 const initialCategories: Category[] = [
@@ -60,6 +62,10 @@ export default function Home() {
   const [budgetDraft,setBudgetDraft] = useState<Record<string,string>>({});
   const [notice,setNotice] = useState("Sign in to access the shared trip workspace.");
   const [loading,setLoading] = useState(false);
+  const [upiAmount,setUpiAmount] = useState("5500");
+  const [upiSubmissions,setUpiSubmissions] = useState<any[]>([]);
+  const [upiBusy,setUpiBusy] = useState(false);
+  const [reviewNotes,setReviewNotes] = useState<Record<string,string>>({});
 
   const totalCollected = transactions.filter(t=>t.type==="contribution").reduce((s,t)=>s+Number(t.amount),0);
   const totalSpent = transactions.filter(t=>t.type==="expense").reduce((s,t)=>s+Number(t.amount),0);
@@ -96,12 +102,14 @@ export default function Home() {
 
   async function loadGroup(id:string) {
     if(!supabase)return;
-    const [catRes,memRes,txRes]=await Promise.all([
+    const [catRes,memRes,txRes,upiRes]=await Promise.all([
       supabase.from("budget_categories").select("*").eq("group_id",id).order("sort_order"),
       supabase.from("members").select("id,display_name,role,user_id").eq("group_id",id).order("created_at"),
-      supabase.from("transactions").select("*").eq("group_id",id).order("created_at",{ascending:false})
+      supabase.from("transactions").select("*").eq("group_id",id).order("created_at",{ascending:false}),
+      supabase.from("upi_contribution_submissions").select("*").eq("group_id",id).order("created_at",{ascending:false})
     ]);
     if(catRes.error||memRes.error||txRes.error){setNotice(catRes.error?.message||memRes.error?.message||txRes.error?.message||"Could not load trip data.");return;}
+    setUpiSubmissions(upiRes.error ? [] : (upiRes.data||[]));
     const tx=(txRes.data||[]) as Tx[];
     setCategories((catRes.data||[]).map((c:any)=>({id:c.id,name:c.name,allocation:Number(c.allocation),spent:tx.filter(t=>t.type==="expense"&&t.category_id===c.id).reduce((s,t)=>s+Number(t.amount),0),icon:c.icon||"other"})));
     const loadedMembers=(memRes.data||[]).map((m:any)=>({id:m.id,name:m.display_name,contributed:tx.filter(t=>t.type==="contribution"&&t.member_id===m.id).reduce((s,t)=>s+Number(t.amount),0),role:m.role}));
@@ -117,6 +125,7 @@ export default function Home() {
       .on("postgres_changes",{event:"*",schema:"public",table:"transactions",filter:`group_id=eq.${groupId}`},()=>loadGroup(groupId))
       .on("postgres_changes",{event:"*",schema:"public",table:"budget_categories",filter:`group_id=eq.${groupId}`},()=>loadGroup(groupId))
       .on("postgres_changes",{event:"*",schema:"public",table:"members",filter:`group_id=eq.${groupId}`},()=>loadGroup(groupId))
+      .on("postgres_changes",{event:"*",schema:"public",table:"upi_contribution_submissions",filter:`group_id=eq.${groupId}`},()=>loadGroup(groupId))
       .subscribe();
     return ()=>{supabase.removeChannel(channel);};
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -193,11 +202,31 @@ export default function Home() {
   }
 
 
+  async function submitUpiContribution() {
+    const value=Number(upiAmount);
+    if(!supabase||!groupId||!memberId){setNotice("Sign in before confirming a UPI payment.");return;}
+    if(!Number.isFinite(value)||value<=0){setNotice("Enter a valid contribution amount.");return;}
+    setUpiBusy(true);
+    const {error}=await supabase.from("upi_contribution_submissions").insert({group_id:groupId,member_id:memberId,amount:value,status:"pending"});
+    if(error)setNotice(error.message);
+    else {setNotice("Payment confirmation submitted. The admin will verify the incoming payment before adding it to the wallet.");await loadGroup(groupId);}
+    setUpiBusy(false);
+  }
+
+  async function reviewUpiSubmission(id:string,approve:boolean) {
+    if(!supabase)return;
+    setUpiBusy(true);
+    const {error}=await supabase.rpc("review_upi_contribution",{p_submission_id:id,p_approve:approve,p_review_note:reviewNotes[id]||null});
+    if(error)setNotice(error.message);
+    else {setNotice(approve?"UPI contribution approved and added to the shared wallet.":"UPI contribution rejected; wallet unchanged.");await loadGroup(groupId);}
+    setUpiBusy(false);
+  }
+
   if(!authReady)return <main className="auth-shell"><div className="auth-card"><Snowflake/><h1>Loading your trip fund…</h1></div></main>;
   if(!session?.user||!memberId)return <main className="auth-shell"><div className="auth-card">
-    <div className="auth-brand"><span><Snowflake/></span><small>CHRISTMAS GROUP FUND</small></div>
-    <div className="eyebrow dark">DECEMBER 25–27, 2026</div><h1>Kochin,<br/><em>here we come.</em></h1>
-    <p className="auth-copy">One shared fund. Fourteen members. Every rupee accounted for.</p>
+    <div className="auth-brand"><span><Snowflake/></span><small>TRIP MATE</small></div>
+    <div className="eyebrow dark">DECEMBER 25–27, 2026</div><h1>Christmas 2026<br/><em>– Kochi</em></h1>
+    <p className="auth-copy">Trip Mate · One shared fund for all 14 members.</p>
     {!supabase&&<div className="warning-box">Supabase is not configured yet. Add your project URL and anon key to <code>.env.local</code>.</div>}
     <label className="form-label">Group access code<input value={accessCode} onChange={e=>{setAccessCode(e.target.value);setRoster([]);setLoginMemberId("");}} type="password" placeholder="Enter the shared trip code" autoComplete="current-password"/></label>
     <button className="primary full" disabled={authBusy||!supabase} onClick={signIn}><ShieldCheck size={16}/>{authBusy?"Checking…":"Verify group code"}</button>
@@ -208,22 +237,24 @@ export default function Home() {
 
   return <main className="shell">
     <header className="topbar">
-      <div className="brand"><span className="brandmark"><Snowflake size={21}/></span><div><b>KOCHIN CHRISTMAS FUND</b><small>GROUP TRIP COMMAND CENTER</small></div></div>
+      <div className="brand"><span className="brandmark"><Snowflake size={21}/></span><div><b>TRIP MATE</b><small>CHRISTMAS 2026 · KOCHI</small></div></div>
       <div className="top-actions"><div className="live"><span/> LIVE SHARED FUND</div><button className="icon-button" title="Sign out" onClick={signOut}><LogOut size={16}/></button></div>
     </header>
-    <section className="hero"><div className="hero-copy"><div className="eyebrow">✦ {tripDates.toUpperCase()} · 14 MEMBERS ✦</div><h1>One fund.<br/><em>Every memory.</em></h1><p>{tripName}</p></div><div className="hero-snow">❄</div></section>
     <div className="notice"><Activity size={15}/>{notice}</div>
-    <nav className="tabs">{["Overview","Budget","Transactions","Members"].map(n=><button className={tab===n?"active":""} onClick={()=>setTab(n)} key={n}>{n}</button>)}</nav>
+    <nav className="tabs">{["Overview","Budget","Transactions","Members","UPI"].map(n=><button className={tab===n?"active":""} onClick={()=>setTab(n)} key={n}>{n}</button>)}</nav>
     {tab==="Overview"&&<>
       <section className="wallet-grid"><article className="wallet-card"><div className="card-label"><Wallet size={16}/> AVAILABLE BALANCE</div><div className="big-money">{money(available)}</div><div className="muted-light">Actual money remaining in the group fund</div><div className="progress"><span style={{width:`${percent}%`}}/></div><div className="progress-caption"><span>{percent.toFixed(0)}% of collected funds spent</span><span>{money(totalCollected)}</span></div></article><div className="stat-stack"><article className="stat-card"><span>Total collected</span><b>{money(totalCollected)}</b><small>Confirmed member contributions</small></article><article className="stat-card"><span>Total spent</span><b>{money(totalSpent)}</b><small>Recorded trip expenses</small></article></div></section>
+      <section className="panel" style={{marginTop:24}}><div className="panel-title"><div><h3>Hotel · Canoly Heritage</h3><p>Stay location for Christmas 2026 – Kochi</p></div><House size={18}/></div><a className="action" href={hotelMapUrl} target="_blank" rel="noreferrer"><span className="action-icon"><House/></span><span><b>Open Canoly Heritage in Google Maps</b><small>View hotel location and directions</small></span><ArrowUpRight/></a></section>
+      <section className="panel" style={{marginTop:16}}><div className="panel-title"><div><h3>Contribute via UPI</h3><p>Pay to the group fund using your preferred UPI app.</p></div><Wallet size={18}/></div><div className="allocation-row"><span>UPI ID</span><b>{upiId}</b></div><div className="button-row"><button className="secondary small" onClick={()=>{navigator.clipboard?.writeText(upiId);setNotice("UPI ID copied.")}}>Copy UPI ID</button><button className="primary small" onClick={()=>setTab("UPI")}>Pay now</button></div><p className="footnote">Payments are not automatically verified. Pending payments do not increase the available balance.</p></section>
       <section className="section-head"><div><div className="eyebrow dark">YOUR MONEY, AT A GLANCE</div><h2>Budget breakdown</h2></div><button className="text-button" onClick={()=>setTab("Budget")}>Manage budget <ArrowUpRight size={15}/></button></section>
       <section className="budget-grid">{categories.map(c=><CategoryCard key={c.id} c={c} onClick={()=>{setSelectedCategory(c.id);setTab("Transactions")}}/>)}</section>
       <section className="bottom-grid"><article className="panel"><div className="panel-title"><div><h3>Fund allocation</h3><p>Planned budget versus collected money</p></div><Settings2 size={18}/></div><div className="allocation-row"><span>Total allocated</span><b>{money(totalAllocated)}</b></div><div className="allocation-row"><span>Unallocated funds</span><b className={unallocated<0?"negative":""}>{money(unallocated)}</b></div><div className="allocation-row"><span>Actual wallet balance</span><b>{money(available)}</b></div><p className="footnote">Transfers adjust allocations only; actual money changes only through contributions, expenses and refunds.</p></article><article className="panel"><div className="panel-title"><div><h3>Quick actions</h3><p>Everyone can record money movement</p></div></div><button className="action" onClick={()=>setShowExpense(true)}><span className="action-icon"><Plus/></span><span><b>Record an expense</b><small>Add a purchase to a budget category</small></span><ArrowUpRight/></button><button className="action" onClick={()=>setShowContribution(true)}><span className="action-icon green"><Wallet/></span><span><b>Record contribution</b><small>Log an upfront member payment</small></span><ArrowUpRight/></button><button className="action" onClick={()=>setShowTransfer(true)}><span className="action-icon gold"><ArrowLeftRight/></span><span><b>Move budget</b><small>Reallocate unspent category budget</small></span><ArrowUpRight/></button></article></section>
     </>}
     {tab==="Budget"&&<><section className="section-head"><div><div className="eyebrow dark">PLAN & CONTROL</div><h2>Category budgets</h2><p className="subhead">Edit planned allocations and move unused budget.</p></div><div className="button-row"><button className="secondary small" onClick={()=>{setBudgetDraft(Object.fromEntries(categories.map(c=>[c.id,String(c.allocation)])));setShowBudget(true)}}><Settings2 size={15}/> Edit</button><button className="primary small" onClick={()=>setShowTransfer(true)}><ArrowLeftRight size={15}/> Transfer</button></div></section><section className="budget-list">{categories.map(c=><CategoryCard key={c.id} c={c} detailed/>)}</section><div className="panel budget-summary"><div className="allocation-row"><span>Total allocated</span><b>{money(totalAllocated)}</b></div><div className="allocation-row"><span>Collected so far</span><b>{money(totalCollected)}</b></div><div className="allocation-row"><span>Unallocated</span><b>{money(unallocated)}</b></div></div></>}
     {tab==="Transactions"&&<><section className="section-head"><div><div className="eyebrow dark">MONEY MOVEMENT</div><h2>Transactions</h2><p className="subhead">Shared contributions and expense ledger.</p></div><button className="primary small" onClick={()=>setShowExpense(true)}><Plus size={15}/> Add expense</button></section><div className="transaction-list">{transactions.length===0?<div className="empty"><Receipt size={30}/><b>No transactions yet</b><span>Record the first contribution or expense.</span></div>:transactions.map(t=><div className="transaction" key={t.id}><span className={`tx-icon ${t.type}`}><ArrowUpRight/></span><div className="tx-main"><b>{t.description}</b><small>{t.type==="expense"?(categories.find(c=>c.id===t.category_id)?.name||"Expense"):"Member contribution"} · {new Date(t.created_at).toLocaleString()}</small></div><strong className={t.type==="expense"?"negative":"positive"}>{t.type==="expense"?"−":"+"}{money(Number(t.amount))}</strong></div>)}</div></>}
+    {tab==="UPI"&&<><section className="section-head"><div><div className="eyebrow dark">MEMBER CONTRIBUTIONS</div><h2>UPI payments</h2><p className="subhead">Choose your UPI app, pay the amount, then confirm here. The admin verifies the incoming payment.</p></div></section><section className="panel"><div className="panel-title"><div><h3>Pay to Trip Mate</h3><p>UPI ID: <b>{upiId}</b></p></div><Wallet size={18}/></div><label>Contribution amount (₹)<input type="number" min="1" step="1" value={upiAmount} onChange={e=>setUpiAmount(e.target.value)} /></label><p className="footnote">Suggested contribution: ₹5,500. You can change the amount before paying.</p><div className="button-row" style={{flexWrap:"wrap",marginTop:12}}>{(["Google Pay","PhonePe","Paytm","Other UPI app"] as const).map(app=>{const params=new URLSearchParams({pa:upiId,pn:"Trip Mate",am:String(Number(upiAmount)||0),cu:"INR",tn:"Christmas 2026 Kochi contribution"});const scheme=app==="Google Pay"?"tez://upi/pay":app==="PhonePe"?"phonepe://pay":app==="Paytm"?"paytmmp://pay":"upi://pay";return <a key={app} className="primary small" style={{display:"inline-flex",alignItems:"center",justifyContent:"center",textDecoration:"none",opacity:Number(upiAmount)>0?1:0.5,pointerEvents:Number(upiAmount)>0?"auto":"none"}} href={Number(upiAmount)>0?`${scheme}?${params.toString()}`:undefined}>{app}</a>;})}</div><button className="primary full" style={{marginTop:14}} disabled={upiBusy} onClick={submitUpiContribution}>{upiBusy?"Submitting…":"I've completed payment"}</button><p className="footnote">After paying, tap “I've completed payment”. This records a pending confirmation only. The wallet balance changes only after the admin independently verifies the incoming payment. No UTR/reference number is required.</p></section><section className="panel" style={{marginTop:16}}><div className="panel-title"><div><h3>{memberRole==="admin"?"All UPI payment confirmations":"My UPI payment confirmations"}</h3><p>Pending entries are excluded from the fund balance.</p></div><ShieldCheck size={18}/></div>{upiSubmissions.length===0?<div className="empty">No UPI payment confirmations yet.</div>:upiSubmissions.filter(x=>memberRole==="admin"||x.member_id===memberId).map(x=><div className="transaction" key={x.id}><div className="tx-main"><b>{members.find(m=>m.id===x.member_id)?.name||"Member"} · {money(Number(x.amount))}</b><small>Payment confirmation · {new Date(x.created_at).toLocaleString()}</small><small>Status: <b>{x.status.toUpperCase()}</b>{x.review_note?` · ${x.review_note}`:""}</small>{memberRole==="admin"&&x.status==="pending"&&<><label>Admin note (optional)<input value={reviewNotes[x.id]||""} onChange={e=>setReviewNotes(p=>({...p,[x.id]:e.target.value}))} placeholder="Verification note"/></label><div className="button-row"><button className="primary small" disabled={upiBusy} onClick={()=>reviewUpiSubmission(x.id,true)}>Approve</button><button className="secondary small" disabled={upiBusy} onClick={()=>reviewUpiSubmission(x.id,false)}>Reject</button></div></>}</div></div>)}</section></>}
     {tab==="Members"&&<><section className="section-head"><div><div className="eyebrow dark">CONTRIBUTION REGISTER</div><h2>14 trip members</h2><p className="subhead">Individual upfront contributions; no expense splitting.</p></div></section><div className="member-grid">{members.map(m=><article className="member-card" key={m.id}><div className="avatar">{m.name.slice(0,1)}</div><div className="member-info"><b>{m.name}</b><small>{m.role==="admin"?"Trip admin":m.contributed>0?"Contribution recorded":"Awaiting contribution"}</small></div><strong>{money(m.contributed)}</strong></article>)}</div></>}
-    <footer><span>❄ KOCHIN · CHRISTMAS 2026</span><span>Built for the memories, managed by the group.</span></footer>
+    <footer><span>TRIP MATE · CHRISTMAS 2026 – KOCHI</span><span>Shared trip fund · 25–27 December 2026</span></footer>
     {(showExpense||showContribution)&&<Modal title={showExpense?"Record an expense":"Record a contribution"} close={()=>{setShowExpense(false);setShowContribution(false)}}><label>Amount (₹)<input type="number" min="1" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="Enter amount"/></label>{showExpense&&<><label>Budget category<select value={selectedCategory} onChange={e=>setSelectedCategory(e.target.value)}>{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Description<input value={description} onChange={e=>setDescription(e.target.value)} placeholder="e.g. Highway fuel refill"/></label></>}<label>{showExpense?"Recorded by":"Contribution from"}<select value={showContribution?selectedMember:memberId} onChange={e=>setSelectedMember(e.target.value)}>{members.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label><button className="primary full" disabled={loading} onClick={()=>saveTransaction(showExpense?"expense":"contribution")}>{loading?"Saving…":"Save transaction"}</button></Modal>}
     {showTransfer&&<Modal title="Reallocate budget" close={()=>setShowTransfer(false)}><p className="modal-help">Move unspent planned budget. This does not change the actual group wallet.</p><label>Move from<select value={fromCategory} onChange={e=>setFromCategory(e.target.value)}>{categories.map(c=><option key={c.id} value={c.id}>{c.name} · available {money(c.allocation-c.spent)}</option>)}</select></label><label>Move to<select value={toCategory} onChange={e=>setToCategory(e.target.value)}>{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Amount (₹)<input type="number" min="1" value={transferAmount} onChange={e=>setTransferAmount(e.target.value)} placeholder="Enter amount"/></label><button className="primary full" onClick={saveTransfer}>Confirm budget transfer</button></Modal>}
     {showBudget&&<Modal title="Edit category budgets" close={()=>setShowBudget(false)}>{categories.map(c=><label key={c.id}>{c.name}<input type="number" min="0" value={budgetDraft[c.id]??c.allocation} onChange={e=>setBudgetDraft(p=>({...p,[c.id]:e.target.value}))}/></label>)}<button className="primary full" disabled={loading} onClick={saveBudgets}>{loading?"Saving…":"Save budgets"}</button></Modal>}
