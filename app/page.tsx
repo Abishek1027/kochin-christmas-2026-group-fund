@@ -26,10 +26,10 @@ const initialCategories: Category[] = [
   {id:"stay",name:"Stay",allocation:0,spent:0,icon:"house"},
   {id:"alcohol",name:"Alcohol",allocation:0,spent:0,icon:"beer"},
   {id:"food",name:"Food",allocation:0,spent:0,icon:"food"},
-  {id:"snacks",name:"Side dishes & snacks",allocation:0,spent:0,icon:"snacks"},
+  {id:"snacks",name:"Starters and Snacks",allocation:0,spent:0,icon:"snacks"},
   {id:"cigarettes",name:"Cigarettes",allocation:0,spent:0,icon:"other"},
   {id:"tea",name:"Tea stops",allocation:0,spent:0,icon:"coffee"},
-  {id:"contingency",name:"Contingency",allocation:0,spent:0,icon:"other"}
+  {id:"contingency",name:"Extra",allocation:0,spent:0,icon:"other"}
 ];
 const money = (n:number) => new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:0}).format(n);
 const icons: Record<string, any> = {car:Car,house:House,beer:Beer,food:Utensils,snacks:Sandwich,coffee:Coffee,other:Wallet};
@@ -62,7 +62,7 @@ export default function Home() {
   const [ledgerBusy,setLedgerBusy] = useState(false);
   const [amount,setAmount] = useState("");
   const [description,setDescription] = useState("");
-  const [selectedCategory,setSelectedCategory] = useState("petrol");
+  const [selectedCategory,setSelectedCategory] = useState("");
   const [selectedMember,setSelectedMember] = useState("");
   const [fromCategory,setFromCategory] = useState("contingency");
   const [toCategory,setToCategory] = useState("petrol");
@@ -119,7 +119,19 @@ export default function Home() {
     if(catRes.error||memRes.error||txRes.error){setNotice(catRes.error?.message||memRes.error?.message||txRes.error?.message||"Could not load trip data.");return;}
     setUpiSubmissions(upiRes.error ? [] : (upiRes.data||[]));
     const tx=(txRes.data||[]) as Tx[];
-    setCategories((catRes.data||[]).map((c:any)=>({id:c.id,name:c.name,allocation:Number(c.allocation),spent:tx.filter(t=>t.type==="expense"&&t.category_id===c.id).reduce((s,t)=>s+Number(t.amount),0),icon:c.icon||"other"})));
+    const loadedCategories=(catRes.data||[]).map((c:any)=>({
+      id:c.id,
+      name:c.name==="Side dishes & snacks" ? "Starters and Snacks" : c.name==="Contingency" ? "Extra" : c.name,
+      allocation:Number(c.allocation),
+      spent:tx.filter(t=>t.type==="expense"&&t.category_id===c.id).reduce((s,t)=>s+Number(t.amount),0),
+      icon:c.icon||"other"
+    }));
+    setCategories(loadedCategories);
+    setSelectedCategory(current=>
+      loadedCategories.some((c:any)=>c.id===current)
+        ? current
+        : loadedCategories[0]?.id||""
+    );
     const loadedMembers=(memRes.data||[]).map((m:any)=>({id:m.id,name:m.display_name,contributed:tx.filter(t=>t.type==="contribution"&&t.member_id===m.id).reduce((s,t)=>s+Number(t.amount),0),role:m.role}));
     setMembers(loadedMembers);
     setSelectedMember((current)=>current||loadedMembers[0]?.id||"");
@@ -184,13 +196,51 @@ export default function Home() {
 
   async function saveTransaction(type:"expense"|"contribution") {
     const value=Number(amount);
-    if(!value||value<=0){setNotice("Enter an amount greater than zero.");return;}
-    if(!supabase||!groupId){setNotice("Shared saving is unavailable until Supabase is configured and your account is a group member.");return;}
-    const payload={group_id:groupId,type,amount:value,description:description.trim()||(type==="contribution"?"Member contribution":"Expense"),category_id:type==="expense"?selectedCategory:null,member_id:type==="contribution"?selectedMember:memberId,recorded_by:session.user.id};
+    if(!Number.isFinite(value)||value<=0){
+      setNotice("Enter an amount greater than zero.");
+      return;
+    }
+    if(!supabase||!groupId||!session?.user?.id){
+      setNotice("Shared saving is unavailable. Please sign in again and retry.");
+      return;
+    }
+    if(type==="expense"&&!categories.some(c=>c.id===selectedCategory)){
+      setNotice("Please select a valid budget category and try again.");
+      return;
+    }
+    if(type==="contribution"&&!members.some(m=>m.id===selectedMember)){
+      setNotice("Please select a valid member for this contribution.");
+      return;
+    }
+
+    const payload={
+      group_id:groupId,
+      type,
+      amount:value,
+      description:description.trim()||(type==="contribution"?"Member contribution":"Expense"),
+      category_id:type==="expense"?selectedCategory:null,
+      member_id:type==="contribution"?selectedMember:memberId,
+      recorded_by:session.user.id
+    };
+
     setLoading(true);
-    const {error}=await supabase.from("transactions").insert(payload);
-    if(error)setNotice(error.message);else{setNotice("Transaction saved to the shared ledger.");await loadGroup(groupId);}
-    setAmount("");setDescription("");setLoading(false);setShowExpense(false);setShowContribution(false);
+    try {
+      const {error}=await supabase.from("transactions").insert(payload);
+      if(error){
+        setNotice(`Could not save ${type}: ${error.message}`);
+        return;
+      }
+      await loadGroup(groupId);
+      setNotice(type==="expense"?"Expense saved to the shared ledger.":"Contribution saved to the shared ledger.");
+      setAmount("");
+      setDescription("");
+      setShowExpense(false);
+      setShowContribution(false);
+    } catch(error:any) {
+      setNotice(`Could not save ${type}: ${error?.message||"Unexpected error. Please try again."}`);
+    } finally {
+      setLoading(false);
+    }
   }
 
   function beginEditTransaction(tx:Tx) {
